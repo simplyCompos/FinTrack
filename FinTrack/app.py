@@ -88,8 +88,15 @@ def login_required(function):
     @wraps(function)
     def wrapper(*args, **kwargs):
         if "user_id" not in session:
+            if request.path.startswith("/api/"):
+                return jsonify({
+                    "error": "Необхідна авторизація"
+                }), 401
+
             return redirect(url_for("login"))
+
         return function(*args, **kwargs)
+
     return wrapper
 
 @app.route("/")
@@ -338,7 +345,6 @@ def add_transaction():
     flash("Операцію успішно додано!")
     return redirect(url_for("dashboard"))
 
-
 @app.route("/transaction/delete/<int:transaction_id>", methods=["POST"])
 @login_required
 def delete_transaction(transaction_id):
@@ -356,6 +362,11 @@ def delete_transaction(transaction_id):
             flash("Операцію видалено.")
         else:
             flash("Операцію не знайдено.")
+
+    except sqlite3.Error:
+        connection.rollback()
+        app.logger.exception("Помилка під час видалення транзакції.")
+        flash("Не вдалося видалити операцію.")
 
     finally:
         connection.close()
@@ -472,84 +483,84 @@ def edit_category(category_id):
     user_id = session["user_id"]
     conn = get_db_connection()
 
-    category = conn.execute("""
-        SELECT * FROM categories
-        WHERE id = ? AND user_id = ?
-    """, (category_id, user_id)).fetchone()
+    try:
+        category = conn.execute("""
+            SELECT * FROM categories
+            WHERE id = ? AND user_id = ?
+        """, (category_id, user_id)).fetchone()
 
-    if category is None:
-        conn.close()
-        flash("Категорію не знайдено.")
-        return redirect(url_for("manage_categories"))
+        if category is None:
+            flash("Категорію не знайдено.")
+            return redirect(url_for("manage_categories"))
 
-    # Перевіряємо, чи використовується категорія
-    used = conn.execute("""
-        SELECT COUNT(*) AS total
-        FROM transactions
-        WHERE category_id = ? AND user_id = ?
-    """, (category_id, user_id)).fetchone()["total"] > 0
+        used = conn.execute("""
+            SELECT COUNT(*) AS total
+            FROM transactions
+            WHERE category_id = ? AND user_id = ?
+        """, (category_id, user_id)).fetchone()["total"] > 0
 
-    if request.method == "POST":
-        name = request.form.get("name", "").strip()
+        if request.method == "POST":
+            name = request.form.get("name", "").strip()
 
-        if not name or len(name) > 40:
-            conn.close()
-            flash("Назва має містити від 1 до 40 символів.")
-            return redirect(url_for(
-                "edit_category",
-                category_id=category_id
-            ))
-
-        # Якщо категорія використовується, її тип не змінюємо
-        if used:
-            category_type = category["type"]
-        else:
-            category_type = request.form.get("type", "")
-
-            if category_type not in ("income", "expense"):
-                conn.close()
-                flash("Неправильний тип категорії.")
+            if not name or len(name) > 40:
+                flash("Назва має містити від 1 до 40 символів.")
                 return redirect(url_for(
                     "edit_category",
                     category_id=category_id
                 ))
 
-        # Перевіряємо, чи не існує така категорія
-        existing = conn.execute("""
-            SELECT id FROM categories
-            WHERE user_id = ?
-              AND type = ?
-              AND name = ? COLLATE NOCASE
-              AND id != ?
-        """, (user_id, category_type, name, category_id)).fetchone()
+            if used:
+                category_type = category["type"]
+            else:
+                category_type = request.form.get("type", "")
 
-        if existing:
-            conn.close()
-            flash("Категорія з такою назвою вже існує.")
-            return redirect(url_for(
-                "edit_category",
-                category_id=category_id
-            ))
+                if category_type not in ("income", "expense"):
+                    flash("Неправильний тип категорії.")
+                    return redirect(url_for(
+                        "edit_category",
+                        category_id=category_id
+                    ))
 
-        conn.execute("""
-            UPDATE categories
-            SET name = ?, type = ?
-            WHERE id = ? AND user_id = ?
-        """, (name, category_type, category_id, user_id))
+            existing = conn.execute("""
+                SELECT id FROM categories
+                WHERE user_id = ?
+                  AND type = ?
+                  AND name = ? COLLATE NOCASE
+                  AND id != ?
+            """, (user_id, category_type, name, category_id)).fetchone()
 
-        conn.commit()
-        conn.close()
+            if existing:
+                flash("Категорія з такою назвою вже існує.")
+                return redirect(url_for(
+                    "edit_category",
+                    category_id=category_id
+                ))
 
-        flash("Категорію успішно оновлено!")
+            conn.execute("""
+                UPDATE categories
+                SET name = ?, type = ?
+                WHERE id = ? AND user_id = ?
+            """, (name, category_type, category_id, user_id))
+
+            conn.commit()
+
+            flash("Категорію успішно оновлено!")
+            return redirect(url_for("manage_categories"))
+
+        return render_template(
+            "edit_category.html",
+            category=category,
+            used=used
+        )
+
+    except sqlite3.Error:
+        conn.rollback()
+        app.logger.exception("Помилка під час редагування категорії.")
+        flash("Не вдалося обробити категорію. Спробуйте ще раз.")
         return redirect(url_for("manage_categories"))
 
-    conn.close()
-
-    return render_template(
-        "edit_category.html",
-        category=category,
-        used=used
-    )
+    finally:
+        conn.close()
 
 @app.route("/edit_transaction/<int:transaction_id>", methods=["GET", "POST"])
 @login_required
@@ -571,7 +582,11 @@ def edit_transaction(transaction_id):
 
         if request.method == "POST":
             transaction_type = request.form.get("type", "")
-            category_id = request.form.get("category_id", "")
+            try:
+                category_id = int(request.form.get("category_id", ""))
+            except (ValueError, TypeError):
+                flash("Вибрана категорія недоступна.")
+                return redirect(url_for("edit_transaction", transaction_id=transaction_id))
             amount_text = request.form.get("amount", "").strip().replace(",", ".")
             transaction_date = request.form.get("date", "")
             description = request.form.get("description", "").strip()
