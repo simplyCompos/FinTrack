@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FinTrack — Фінансова панель</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="dashboard-body">
+
+    <main class="dashboard-container">
+
+        <header class="top-bar">
+            <div>
+                <h1>FinTrack</h1>
+                <p>Особистий фінансовий кабінет</p>
+            </div>
+
+            <div class="user-info">
+                <span>{{ username }}</span>
+                <a href="{{ url_for('manage_categories') }}">Категорії</a>
+
+                <form method="POST" action="{{ url_for('logout') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit">Вийти</button>
+                </form>
+            </div>
+        </header>
+
+        {% with messages = get_flashed_messages() %}
+            {% for message in messages %}
+                <p class="message">{{ message }}</p>
+            {% endfor %}
+        {% endwith %}
+
+        <!-- Фінансові показники -->
+        <section class="summary-grid">
+
+            <article class="summary-card balance-card">
+                <p>Загальний баланс</p>
+                <h2>{{ "%.2f"|format(balance) }} ₴</h2>
+            </article>
+
+            <article class="summary-card income-card">
+                <p>Загальні доходи</p>
+                <h2>+{{ "%.2f"|format(income) }} ₴</h2>
+            </article>
+
+            <article class="summary-card expense-card">
+                <p>Загальні витрати</p>
+                <h2>-{{ "%.2f"|format(expenses) }} ₴</h2>
+            </article>
+
+        </section>
+
+        <!-- Фінансова аналітика -->
+        <section class="analytics-section">
+            <h2>Фінансова аналітика</h2>
+
+            <div class="analytics-filters">
+                <label for="analytics-period">Період:</label>
+
+                <select id="analytics-period">
+                    <option value="month">Поточний місяць</option>
+                    <option value="3months">Останні 3 місяці</option>
+                    <option value="6months">Останні 6 місяців</option>
+                    <option value="all" selected>За весь час</option>
+                </select>
+            </div>
+
+            <div class="charts-grid">
+
+                <div class="chart-card">
+                    <h3>Доходи та витрати</h3>
+                    <canvas id="monthlyChart"></canvas>
+                </div>
+
+                <div class="chart-card">
+                    <h3>Витрати за категоріями</h3>
+                    <canvas id="categoryChart"></canvas>
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- Додавання операції -->
+        <section class="panel">
+            <h2>Додати операцію</h2>
+
+            <form action="{{ url_for('add_transaction') }}" method="POST"
+                  class="transaction-form">
+
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                <label>Тип операції</label>
+                <select name="type" id="transaction-type" required>
+                    <option value="expense">Витрата</option>
+                    <option value="income">Дохід</option>
+                </select>
+
+                <label>Категорія</label>
+                <select name="category_id" id="category-select" required>
+                    {% for category in categories %}
+                        <option
+                            value="{{ category.id }}"
+                            data-type="{{ category.type }}"
+                            {% if category.type == 'expense' %}selected{% endif %}>
+                            {{ category.name }}
+                        </option>
+                    {% endfor %}
+                </select>
+
+                <label>Сума (грн)</label>
+                <input
+                    type="number"
+                    name="amount"
+                    min="0.01"
+                    max="9999999999.99"
+                    step="0.01"
+                    placeholder="Наприклад, 250.50"
+                    required>
+
+                <label>Дата</label>
+                <input type="date" name="date" required>
+
+                <label>Опис</label>
+                <input
+                    type="text"
+                    name="description"
+                    maxlength="200"
+                    placeholder="Наприклад, покупка продуктів">
+
+                <button type="submit">Додати операцію</button>
+            </form>
+        </section>
+
+        <!-- Історія операцій -->
+        <section class="panel">
+            <h2>Історія операцій</h2>
+
+            <form method="GET" action="{{ url_for('dashboard') }}"
+                  class="filter-form">
+
+                <div>
+                    <label>Від</label>
+                    <input type="date" name="date_from"
+                           value="{{ date_from }}">
+                </div>
+
+                <div>
+                    <label>До</label>
+                    <input type="date" name="date_to"
+                           value="{{ date_to }}">
+                </div>
+
+                <button type="submit">Фільтрувати</button>
+                <a href="{{ url_for('dashboard') }}">Скинути</a>
+            </form>
+
+            <div class="transactions-list">
+
+                {% for transaction in transactions %}
+                    <article class="transaction-item">
+
+                        <div class="transaction-info">
+                            <strong>{{ transaction.category_name }}</strong>
+                            <span>{{ transaction.date }}</span>
+
+                            {% if transaction.description %}
+                                <p>{{ transaction.description }}</p>
+                            {% endif %}
+                        </div>
+
+                        <div class="transaction-actions">
+                            <strong class="{{ 'income-text' if transaction.type == 'income' else 'expense-text' }}">
+                                {{ '+' if transaction.type == 'income' else '-' }}{{ "%.2f"|format(transaction.amount / 100) }} ₴
+                            </strong>
+
+                            <div class="transaction-buttons">
+                                <a href="{{ url_for('edit_transaction', transaction_id=transaction.id) }}"
+                                   class="edit-button">
+                                    Редагувати
+                                </a>
+
+                                <form method="POST"
+                                      action="{{ url_for('delete_transaction', transaction_id=transaction.id) }}"
+                                      onsubmit="return confirm('Ви дійсно хочете видалити цю операцію?');">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="delete-button">Видалити</button>
+                                </form>
+                            </div>
+                        </div>
+
+                    </article>
+                {% else %}
+                    <p>Операцій поки немає.</p>
+                {% endfor %}
+
+            </div>
+        </section>
+
+    </main>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+
+</body>
+</html>

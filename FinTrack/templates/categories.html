@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FinTrack — Категорії</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="dashboard-body">
+
+    <main class="dashboard-container">
+        <header class="top-bar">
+            <div>
+                <h1>FinTrack</h1>
+                <p>Керування категоріями</p>
+            </div>
+            <div class="user-info">
+                <a href="{{ url_for('dashboard') }}">Назад до панелі</a>
+            </div>
+        </header>
+
+        {% with messages = get_flashed_messages() %}
+            {% for message in messages %}
+                <p class="message">{{ message }}</p>
+            {% endfor %}
+        {% endwith %}
+
+        <section class="panel">
+            <h2>Додати категорію</h2>
+
+            <form method="POST" class="transaction-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label>Назва категорії</label>
+                <input
+                    type="text"
+                    name="name"
+                    maxlength="40"
+                    placeholder="Наприклад, Покупки"
+                    required
+                >
+
+                <label>Тип категорії</label>
+                <select name="type" required>
+                    <option value="expense">Витрата</option>
+                    <option value="income">Дохід</option>
+                </select>
+
+                <button type="submit">Додати категорію</button>
+            </form>
+        </section>
+
+        <section class="panel">
+            <h2>Мої категорії</h2>
+
+            <div class="transactions-list">
+                {% for category in categories %}
+                    <article class="transaction-item">
+                        <div class="transaction-info">
+                            <strong>{{ category.name }}</strong>
+                            <span>
+                                {{ 'Дохід' if category.type == 'income' else 'Витрата' }}
+                            </span>
+                        </div>
+
+
+                        <div class="transaction-actions">
+                            <div class="transaction-buttons">
+                                <a
+                                    href="{{ url_for('edit_category', category_id=category.id) }}"
+                                    class="edit-button"
+                                >
+                                    Редагувати
+                                </a>
+
+                                <form
+                                    method="POST"
+                                    action="{{ url_for('delete_category', category_id=category.id) }}"
+                                    onsubmit="return confirm('Видалити цю категорію?');"
+                                >
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="delete-button">
+                                        Видалити
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    </article>
+                {% else %}
+                    <p>Категорій поки немає.</p>
+                {% endfor %}
+            </div>
+        </section>
+    </main>
+
+</body>
+</html>

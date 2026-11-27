@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FinTrack — Редагування операції</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="dashboard-body">
+
+    <main class="dashboard-container">
+        <header class="top-bar">
+            <div>
+                <h1>FinTrack</h1>
+                <p>Редагування фінансової операції</p>
+            </div>
+            <div class="user-info">
+                <a href="{{ url_for('dashboard') }}">Назад</a>
+            </div>
+        </header>
+
+        {% with messages = get_flashed_messages() %}
+            {% for message in messages %}
+                <p class="message">{{ message }}</p>
+            {% endfor %}
+        {% endwith %}
+
+        <section class="panel">
+            <h2>Змінити операцію</h2>
+
+            <form method="POST"
+                  action="{{ url_for('edit_transaction', transaction_id=transaction.id) }}"
+                  class="transaction-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                <label>Тип операції</label>
+                <select name="type" id="transaction-type" required>
+                    <option value="expense"
+                        {% if transaction.type == 'expense' %}selected{% endif %}>
+                        Витрата
+                    </option>
+                    <option value="income"
+                        {% if transaction.type == 'income' %}selected{% endif %}>
+                        Дохід
+                    </option>
+                </select>
+
+                <label>Категорія</label>
+                <select name="category_id" id="category-select" required>
+                    {% for category in categories %}
+                        <option value="{{ category.id }}"
+                                data-type="{{ category.type }}"
+                                {% if category.id == transaction.category_id %}selected{% endif %}>
+                            {{ category.name }}
+                        </option>
+                    {% endfor %}
+                </select>
+
+                <label>Сума (грн)</label>
+                <input
+                    type="number"
+                    name="amount"
+                    min="0.01"
+                    max="9999999999.99"
+                    step="0.01"
+                    value="{{ '%.2f'|format(transaction.amount / 100) }}"
+                    required
+                >
+
+                <label>Дата</label>
+                <input
+                    type="date"
+                    name="date"
+                    value="{{ transaction.date }}"
+                    required
+                >
+
+                <label>Опис</label>
+                <input
+                    type="text"
+                    name="description"
+                    maxlength="200"
+                    value="{{ transaction.description or '' }}"
+                    placeholder="Опис операції"
+                >
+
+                <button type="submit">Зберегти зміни</button>
+            </form>
+        </section>
+    </main>
+
+    <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+</body>
+</html>

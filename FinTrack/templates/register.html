@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Реєстрація — FinTrack</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <main class="auth-container">
+        <h1>FinTrack</h1>
+        <h2>Створення акаунта</h2>
+
+        {% with messages = get_flashed_messages() %}
+            {% for message in messages %}
+                <p class="message">{{ message }}</p>
+            {% endfor %}
+        {% endwith %}
+
+        <form method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label>Ім'я користувача</label>
+            <input type="text" name="username" required minlength="3" maxlength="30" required>
+
+            <label>Email</label>
+            <input type="email" name="email" placeholder="Email" required>
+            <label>Пароль</label>
+            <input type="password" name="password" minlength="8" required>
+
+            <button type="submit">Зареєструватися</button>
+        </form>
+
+        <p>Вже маєте акаунт?
+            <a href="{{ url_for('login') }}">Увійти</a>
+        </p>
+    </main>
+</body>
+</html>

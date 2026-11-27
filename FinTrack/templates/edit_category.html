@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FinTrack — Редагування категорії</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="dashboard-body">
+
+    <main class="dashboard-container">
+        <header class="top-bar">
+            <div>
+                <h1>FinTrack</h1>
+                <p>Редагування категорії</p>
+            </div>
+
+            <div class="user-info">
+                <a href="{{ url_for('manage_categories') }}">Назад</a>
+            </div>
+        </header>
+
+        {% with messages = get_flashed_messages() %}
+            {% for message in messages %}
+                <p class="message">{{ message }}</p>
+            {% endfor %}
+        {% endwith %}
+
+        <section class="panel">
+            <h2>Змінити категорію</h2>
+
+            <form method="POST" class="transaction-form">
+
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                <label>Назва категорії</label>
+                <input
+                    type="text"
+                    name="name"
+                    maxlength="40"
+                    value="{{ category.name }}"
+                    required
+                >
+
+                <label>Тип категорії</label>
+
+                {% if used %}
+                    <select disabled>
+                        <option>
+                            {{ 'Дохід' if category.type == 'income' else 'Витрата' }}
+                        </option>
+                    </select>
+
+                    <p class="message">
+                        Ця категорія вже використовується в операціях.
+                        Її тип змінити не можна.
+                    </p>
+                {% else %}
+                    <select name="type" required>
+                        <option value="expense"
+                            {% if category.type == 'expense' %}selected{% endif %}>
+                            Витрата
+                        </option>
+
+                        <option value="income"
+                            {% if category.type == 'income' %}selected{% endif %}>
+                            Дохід
+                        </option>
+                    </select>
+                {% endif %}
+
+                <button type="submit">Зберегти зміни</button>
+
+            </form>
+        </section>
+    </main>
+
+</body>
+</html>
