@@ -19,6 +19,8 @@
             <div class="user-info">
                 <span>{{ username }}</span>
                 <a href="{{ url_for('manage_categories') }}">Категорії</a>
+                <a href="{{ url_for('manage_budgets') }}">Бюджети</a>
+                <a href="{{ url_for('manage_goals') }}">Фінансові цілі</a>
 
                 <form method="POST" action="{{ url_for('logout') }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -53,6 +55,172 @@
 
         </section>
 
+        <!-- Загальний бюджет -->
+        <section class="panel">
+            <div class="section-heading">
+                <h2>Місячний бюджет</h2>
+                <a href="{{ url_for('manage_budgets') }}">Керувати бюджетом</a>
+            </div>
+
+            {% if overall_budget %}
+                {% set budget_limit = overall_budget.limit_amount / 100 %}
+                {% set budget_percentage = (monthly_spent / budget_limit * 100) if budget_limit > 0 else 0 %}
+                {% set budget_progress = [budget_percentage, 100]|min %}
+
+                <div class="budget-summary">
+                    <div>
+                        <span>Витрачено</span>
+                        <strong>{{ "%.2f"|format(monthly_spent) }} ₴</strong>
+                    </div>
+
+                    <div>
+                        <span>Місячний ліміт</span>
+                        <strong>{{ "%.2f"|format(budget_limit) }} ₴</strong>
+                    </div>
+
+                    <div>
+                        <span>Залишилося</span>
+                        <strong class="{{ 'over-limit' if monthly_spent > budget_limit else 'within-limit' }}">
+                            {{ "%.2f"|format(budget_limit - monthly_spent) }} ₴
+                        </strong>
+                    </div>
+                </div>
+
+                <div class="budget-progress-track">
+                    <div
+                        class="budget-progress-fill {{ 'over-limit-fill' if budget_percentage > 100 else '' }}"
+                        style="width: {{ budget_progress }}%">
+                    </div>
+                </div>
+
+                <p class="{{ 'over-limit' if budget_percentage > 100 else 'muted-text' }}">
+                    {{ "%.1f"|format(budget_percentage) }}% використано
+                    {% if budget_percentage > 100 %}
+                        — бюджет перевищено!
+                    {% endif %}
+                </p>
+            {% else %}
+                <p class="muted-text">
+                    Загальний бюджет на цей місяць ще не встановлено.
+                </p>
+                <a href="{{ url_for('manage_budgets') }}">Встановити бюджет</a>
+            {% endif %}
+        </section>
+
+        <!-- Ліміти категорій -->
+        <section class="panel">
+            <div class="section-heading">
+                <h2>Ліміти за категоріями</h2>
+                <a href="{{ url_for('manage_budgets') }}">Керувати лімітами</a>
+            </div>
+
+            {% if category_budgets %}
+                <div class="category-budget-list">
+
+                    {% for item in category_budgets %}
+                        {% set category_limit = item.limit_amount / 100 %}
+                        {% set category_spent = item.spent / 100 %}
+                        {% set category_percentage = (category_spent / category_limit * 100) if category_limit > 0 else 0 %}
+                        {% set category_progress = [category_percentage, 100]|min %}
+
+                        <article class="category-budget-item">
+                            <div class="category-budget-heading">
+                                <strong>{{ item.category_name }}</strong>
+                                <span class="{{ 'over-limit' if category_spent > category_limit else '' }}">
+                                    {{ "%.2f"|format(category_spent) }} /
+                                    {{ "%.2f"|format(category_limit) }} ₴
+                                </span>
+                            </div>
+
+                            <div class="budget-progress-track">
+                                <div
+                                    class="budget-progress-fill {{ 'over-limit-fill' if category_percentage > 100 else '' }}"
+                                    style="width: {{ category_progress }}%">
+                                </div>
+                            </div>
+
+                            <p class="muted-text">
+                                {{ "%.1f"|format(category_percentage) }}% використано
+                                {% if category_spent > category_limit %}
+                                    — ліміт перевищено
+                                {% else %}
+                                    — залишилося {{ "%.2f"|format(category_limit - category_spent) }} ₴
+                                {% endif %}
+                            </p>
+                        </article>
+                    {% endfor %}
+
+                </div>
+            {% else %}
+                <p class="muted-text">
+                    Ліміти для категорій ще не встановлено.
+                </p>
+            {% endif %}
+        </section>
+
+        <!-- Фінансові цілі -->
+        <section class="panel">
+            <div class="section-heading">
+                <h2>Фінансові цілі</h2>
+                <a href="{{ url_for('manage_goals') }}">Керувати цілями</a>
+            </div>
+
+            {% if goals %}
+                <div class="goal-list">
+
+                    {% for goal in goals %}
+                        {% set target = goal.target_amount / 100 %}
+                        {% set current = goal.current_amount / 100 %}
+                        {% set percentage = (current / target * 100) if target > 0 else 0 %}
+                        {% set progress = [percentage, 100]|min %}
+
+                        <article class="goal-card">
+                            <div class="goal-heading">
+                                <h3>{{ goal.name }}</h3>
+                                <strong>{{ "%.1f"|format(percentage) }}%</strong>
+                            </div>
+
+                            {% if goal.description %}
+                                <p class="muted-text">{{ goal.description }}</p>
+                            {% endif %}
+
+                            <div class="goal-progress-track">
+                                <div
+                                    class="goal-progress-fill"
+                                    style="width: {{ progress }}%">
+                                </div>
+                            </div>
+
+                            <div class="goal-amounts">
+                                <span>{{ "%.2f"|format(current) }} ₴</span>
+                                <span>{{ "%.2f"|format(target) }} ₴</span>
+                            </div>
+
+                            {% if current >= target %}
+                                <p class="goal-remaining">Ціль досягнута!</p>
+                            {% else %}
+                                <p class="muted-text">
+                                    Залишилося: {{ "%.2f"|format(target - current) }} ₴
+                                </p>
+                            {% endif %}
+
+                            {% if goal.deadline %}
+                                <p class="muted-text">
+                                    Дедлайн: {{ goal.deadline }}
+                                </p>
+                            {% endif %}
+                        </article>
+                    {% endfor %}
+
+                </div>
+            {% else %}
+                <p class="muted-text">
+                    Фінансових цілей поки немає.
+                </p>
+                <a href="{{ url_for('manage_goals') }}">Створити фінансову ціль</a>
+            {% endif %}
+        </section>
+
         <!-- Фінансова аналітика -->
         <section class="analytics-section">
             <h2>Фінансова аналітика</h2>
@@ -61,6 +229,7 @@
                 <label for="analytics-period">Період:</label>
 
                 <select id="analytics-period">
+                    <option value="month">Поточний місяць</option>
                     <option value="month">Поточний місяць</option>
                     <option value="3months">Останні 3 місяці</option>
                     <option value="6months">Останні 6 місяців</option>
@@ -81,7 +250,6 @@
                 </div>
 
             </div>
-
         </section>
 
         <!-- Додавання операції -->

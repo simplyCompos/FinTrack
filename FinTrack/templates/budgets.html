@@ -1,0 +1,214 @@
+
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Бюджети | FinTrack</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+
+<div class="container">
+    <header class="page-header">
+        <div>
+            <h1>Планування бюджету</h1>
+            <p>Контролюй свої витрати та фінансові ліміти</p>
+        </div>
+
+        <a href="{{ url_for('dashboard') }}" class="btn btn-secondary">
+            На головну
+        </a>
+    </header>
+
+    {% with messages = get_flashed_messages() %}
+        {% if messages %}
+            <div class="flash-messages">
+                {% for message in messages %}
+                    <div class="flash-message">{{ message }}</div>
+                {% endfor %}
+            </div>
+        {% endif %}
+    {% endwith %}
+
+    <section class="panel">
+        <h2>Вибір місяця</h2>
+
+        <form method="GET" action="{{ url_for('manage_budgets') }}" class="budget-month-form">
+            <input type="month" name="month" value="{{ month }}" required>
+            <button type="submit" class="btn btn-primary">Показати</button>
+        </form>
+    </section>
+
+    <section class="summary-grid">
+        <div class="summary-card">
+            <h3>Місячний бюджет</h3>
+            <p>{{ "%.2f"|format(budget_limit) }} ₴</p>
+        </div>
+
+        <div class="summary-card">
+            <h3>Витрачено</h3>
+            <p class="expense">{{ "%.2f"|format(total_spent) }} ₴</p>
+        </div>
+
+        <div class="summary-card">
+            <h3>Залишок</h3>
+            <p class="{{ 'positive' if remaining >= 0 else 'negative' }}">
+                {{ "%.2f"|format(remaining) }} ₴
+            </p>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>Загальний бюджет</h2>
+
+        <form method="POST" class="budget-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="month" value="{{ month }}">
+            <input type="hidden" name="action" value="save_overall">
+
+            <label for="overall-amount">Ліміт на місяць (₴)</label>
+
+            <input
+                type="number"
+                id="overall-amount"
+                name="amount"
+                min="0.01"
+                max="9999999999.99"
+                step="0.01"
+                placeholder="Наприклад, 15000"
+                value="{{ '%.2f'|format(budget_limit) if budget_limit > 0 else '' }}"
+                required
+            >
+
+            <button type="submit" class="btn btn-primary">
+                Зберегти бюджет
+            </button>
+        </form>
+
+        {% if budget_limit > 0 %}
+            <div class="budget-progress">
+                <div class="progress-info">
+                    <span>Використання бюджету</span>
+                    <strong>{{ "%.1f"|format(percentage) }}%</strong>
+                </div>
+
+                <div class="progress-track">
+                    <div
+                        class="progress-fill {{ 'over-limit' if percentage > 100 else '' }}"
+                        style="width: {{ [percentage, 100]|min }}%">
+                    </div>
+                </div>
+
+                {% if percentage > 100 %}
+                    <p class="budget-warning">
+                        Увага! Місячний бюджет перевищено.
+                    </p>
+                {% endif %}
+            </div>
+        {% else %}
+            <p class="muted-text">
+                Загальний бюджет для цього місяця ще не встановлено.
+            </p>
+        {% endif %}
+    </section>
+
+    <section class="panel">
+        <h2>Ліміти категорій</h2>
+
+        <form method="POST" class="budget-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="month" value="{{ month }}">
+            <input type="hidden" name="action" value="save_category">
+
+            <label for="category-id">Категорія витрат</label>
+
+            <select name="category_id" id="category-id" required>
+                <option value="">Оберіть категорію</option>
+
+                {% for item in category_budgets %}
+                    <option value="{{ item.category_id }}">
+                        {{ item.category_name }}
+                    </option>
+                {% endfor %}
+            </select>
+
+            <label for="category-amount">Ліміт (₴)</label>
+
+            <input
+                type="number"
+                id="category-amount"
+                name="amount"
+                min="0.01"
+                max="9999999999.99"
+                step="0.01"
+                placeholder="Наприклад, 4000"
+                required
+            >
+
+            <button type="submit" class="btn btn-primary">
+                Зберегти ліміт
+            </button>
+        </form>
+
+        <div class="budget-category-list">
+            {% for item in category_budgets %}
+                {% if item.limit_amount %}
+                    {% set limit = item.limit_amount / 100 %}
+                    {% set spent = item.spent / 100 %}
+                    {% set percent = (spent / limit * 100) if limit > 0 else 0 %}
+
+                    <div class="budget-category-card">
+                        <div class="budget-category-heading">
+                            <div>
+                                <h3>{{ item.category_name }}</h3>
+                                <p>
+                                    {{ "%.2f"|format(spent) }} ₴
+                                    з
+                                    {{ "%.2f"|format(limit) }} ₴
+                                </p>
+                            </div>
+
+                            <strong>{{ "%.1f"|format(percent) }}%</strong>
+                        </div>
+
+                        <div class="progress-track">
+                            <div
+                                class="progress-fill {{ 'over-limit' if percent > 100 else '' }}"
+                                style="width: {{ [percent, 100]|min }}%">
+                            </div>
+                        </div>
+
+                        {% if percent > 100 %}
+                            <p class="budget-warning">
+                                Ліміт категорії перевищено.
+                            </p>
+                        {% else %}
+                            <p class="muted-text">
+                                Залишок: {{ "%.2f"|format(limit - spent) }} ₴
+                            </p>
+                        {% endif %}
+
+                        <form method="POST">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="month" value="{{ month }}">
+                            <input type="hidden" name="action" value="delete_category">
+                            <input type="hidden" name="category_id" value="{{ item.category_id }}">
+
+                            <button type="submit" class="btn btn-danger">
+                                Видалити ліміт
+                            </button>
+                        </form>
+                    </div>
+                {% endif %}
+            {% else %}
+                <p class="muted-text">
+                    Категорій витрат поки немає.
+                </p>
+            {% endfor %}
+        </div>
+    </section>
+</div>
+
+</body>
+</html>

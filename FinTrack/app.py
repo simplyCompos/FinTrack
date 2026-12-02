@@ -35,6 +35,23 @@ def get_db_connection():
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
 
+def parse_money_to_kopecks(value):
+    try:
+        amount = Decimal(value.strip().replace(",", "."))
+
+        if (
+            not amount.is_finite()
+            or amount <= 0
+            or amount > Decimal("9999999999.99")
+            or amount != amount.quantize(Decimal("0.01"))
+        ):
+            return None
+
+        return int(amount * 100)
+
+    except (InvalidOperation, ValueError, AttributeError):
+        return None
+
 def init_db():
     connection = get_db_connection()
 
@@ -51,7 +68,8 @@ def init_db():
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
                 name TEXT NOT NULL,
-                type TEXT NOT NULL CHECK(type IN ('income', 'expense')),
+                type TEXT NOT NULL
+                    CHECK(type IN ('income', 'expense')),
 
                 UNIQUE(id, user_id),
 
@@ -65,7 +83,8 @@ def init_db():
                 user_id INTEGER NOT NULL,
                 category_id INTEGER NOT NULL,
                 amount INTEGER NOT NULL CHECK(amount > 0),
-                type TEXT NOT NULL CHECK(type IN ('income', 'expense')),
+                type TEXT NOT NULL
+                    CHECK(type IN ('income', 'expense')),
                 date TEXT NOT NULL,
                 description TEXT,
 
@@ -75,6 +94,60 @@ def init_db():
 
                 FOREIGN KEY (category_id, user_id)
                     REFERENCES categories(id, user_id)
+                    ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS budgets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                year INTEGER NOT NULL,
+                month INTEGER NOT NULL
+                    CHECK(month BETWEEN 1 AND 12),
+                limit_amount INTEGER NOT NULL
+                    CHECK(limit_amount > 0),
+
+                UNIQUE(user_id, year, month),
+
+                FOREIGN KEY (user_id)
+                    REFERENCES users(id)
+                    ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS category_budgets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                category_id INTEGER NOT NULL,
+                year INTEGER NOT NULL,
+                month INTEGER NOT NULL
+                    CHECK(month BETWEEN 1 AND 12),
+                limit_amount INTEGER NOT NULL
+                    CHECK(limit_amount > 0),
+
+                UNIQUE(user_id, category_id, year, month),
+
+                FOREIGN KEY (user_id)
+                    REFERENCES users(id)
+                    ON DELETE CASCADE,
+
+                FOREIGN KEY (category_id, user_id)
+                    REFERENCES categories(id, user_id)
+                    ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS financial_goals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                target_amount INTEGER NOT NULL
+                    CHECK(target_amount > 0),
+                current_amount INTEGER NOT NULL DEFAULT 0
+                    CHECK(current_amount >= 0),
+                deadline TEXT,
+                description TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+                FOREIGN KEY (user_id)
+                    REFERENCES users(id)
                     ON DELETE CASCADE
             );
         """)
@@ -210,59 +283,147 @@ def dashboard():
     connection = get_db_connection()
     user_id = session["user_id"]
 
-    # Загальні фінансові показники
-    totals = connection.execute("""
-        SELECT
-            COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS income,
-            COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS expenses
-        FROM transactions
-        WHERE user_id = ?
-    """, (user_id,)).fetchone()
+    try:
+        # Загальні фінансові показники
+        totals = connection.execute("""
+            SELECT
+                COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS income,
+                COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS expenses
+            FROM transactions
+            WHERE user_id = ?
+        """, (user_id,)).fetchone()
 
-    balance = totals["income"] - totals["expenses"]
+        balance = totals["income"] - totals["expenses"]
 
-    # Фільтр історії за датами
-    date_from = request.args.get("date_from", "")
-    date_to = request.args.get("date_to", "")
+        # Поточний місяць
+        today = date.today()
+        current_year = today.year
+        current_month = today.month
 
-    conditions = ["t.user_id = ?"]
-    parameters = [user_id]
+        month_start = today.replace(day=1)
 
-    if date_from:
-        conditions.append("t.date >= ?")
-        parameters.append(date_from)
+        if current_month == 12:
+            next_month = date(current_year + 1, 1, 1)
+        else:
+            next_month = date(current_year, current_month + 1, 1)
 
-    if date_to:
-        conditions.append("t.date <= ?")
-        parameters.append(date_to)
+        # Загальний бюджет на поточний місяць
+        overall_budget = connection.execute("""
+            SELECT limit_amount
+            FROM budgets
+            WHERE user_id = ? AND year = ? AND month = ?
+        """, (user_id, current_year, current_month)).fetchone()
 
-    transactions = connection.execute(f"""
-        SELECT t.*, c.name AS category_name
-        FROM transactions t
-        JOIN categories c ON t.category_id = c.id
-        WHERE {" AND ".join(conditions)}
-        ORDER BY t.date DESC, t.id DESC
-    """, parameters).fetchall()
+        # Витрати за поточний місяць
+        monthly_spent = connection.execute("""
+            SELECT COALESCE(SUM(amount), 0) AS total
+            FROM transactions
+            WHERE user_id = ?
+              AND type = 'expense'
+              AND date >= ?
+              AND date < ?
+        """, (
+            user_id,
+            month_start.isoformat(),
+            next_month.isoformat()
+        )).fetchone()["total"]
 
-    categories = connection.execute("""
-        SELECT * FROM categories
-        WHERE user_id = ?
-        ORDER BY type, name
-    """, (user_id,)).fetchall()
+        # Ліміти витрат за категоріями
+        category_budgets = connection.execute("""
+            SELECT
+                c.id AS category_id,
+                c.name AS category_name,
+                cb.limit_amount,
+                COALESCE(SUM(t.amount), 0) AS spent
+            FROM category_budgets cb
+            JOIN categories c
+                ON c.id = cb.category_id
+                AND c.user_id = cb.user_id
+            LEFT JOIN transactions t
+                ON t.category_id = c.id
+                AND t.user_id = cb.user_id
+                AND t.type = 'expense'
+                AND t.date >= ?
+                AND t.date < ?
+            WHERE cb.user_id = ?
+              AND cb.year = ?
+              AND cb.month = ?
+            GROUP BY c.id, c.name, cb.limit_amount
+            ORDER BY c.name
+        """, (
+            month_start.isoformat(),
+            next_month.isoformat(),
+            user_id,
+            current_year,
+            current_month
+        )).fetchall()
 
-    connection.close()
+        # Фінансові цілі
+        goals = connection.execute("""
+            SELECT *
+            FROM financial_goals
+            WHERE user_id = ?
+            ORDER BY created_at DESC, id DESC
+        """, (user_id,)).fetchall()
 
-    return render_template(
-        "dashboard.html",
-        username=session["username"],
-        income=totals["income"] / 100,
-        expenses=totals["expenses"] / 100,
-        balance=balance / 100,
-        transactions=transactions,
-        categories=categories,
-        date_from=date_from,
-        date_to=date_to
-    )
+        # Фільтр історії за датами
+        date_from = request.args.get("date_from", "")
+        date_to = request.args.get("date_to", "")
+
+        conditions = ["t.user_id = ?"]
+        parameters = [user_id]
+
+        if date_from:
+            conditions.append("t.date >= ?")
+            parameters.append(date_from)
+
+        if date_to:
+            conditions.append("t.date <= ?")
+            parameters.append(date_to)
+
+        transactions = connection.execute(f"""
+            SELECT t.*, c.name AS category_name
+            FROM transactions t
+            JOIN categories c ON t.category_id = c.id
+            WHERE {" AND ".join(conditions)}
+            ORDER BY t.date DESC, t.id DESC
+        """, parameters).fetchall()
+
+        # Категорії користувача
+        categories = connection.execute("""
+            SELECT *
+            FROM categories
+            WHERE user_id = ?
+            ORDER BY type, name
+        """, (user_id,)).fetchall()
+
+        return render_template(
+            "dashboard.html",
+            username=session["username"],
+            income=totals["income"] / 100,
+            expenses=totals["expenses"] / 100,
+            balance=balance / 100,
+            transactions=transactions,
+            categories=categories,
+            date_from=date_from,
+            date_to=date_to,
+
+            # Дані бюджету
+            overall_budget=overall_budget,
+            monthly_spent=monthly_spent / 100,
+            category_budgets=category_budgets,
+
+            # Фінансові цілі
+            goals=goals
+        )
+
+    except sqlite3.Error:
+        app.logger.exception("Помилка під час завантаження головної сторінки.")
+        flash("Не вдалося завантажити фінансові дані.")
+        return redirect(url_for("login"))
+
+    finally:
+        connection.close()
 
 @app.route("/transaction/add", methods=["POST"])
 @login_required
@@ -676,6 +837,390 @@ def edit_transaction(transaction_id):
         conn.rollback()
         app.logger.exception("Помилка під час редагування транзакції.")
         flash("Не вдалося обробити операцію. Спробуйте ще раз.")
+        return redirect(url_for("dashboard"))
+
+    finally:
+        conn.close()
+
+@app.route("/budgets", methods=["GET", "POST"])
+@login_required
+def manage_budgets():
+    user_id = session["user_id"]
+
+    selected_month = request.values.get(
+        "month",
+        date.today().strftime("%Y-%m")
+    )
+
+    # Перевіряємо вибраний місяць
+    try:
+        month_start = date.fromisoformat(
+            selected_month + "-01"
+        )
+        selected_month = month_start.strftime("%Y-%m")
+
+    except ValueError:
+        flash("Неправильний формат місяця.")
+        return redirect(url_for("manage_budgets"))
+
+    # Визначаємо початок наступного місяця
+    if month_start.month == 12:
+        next_month = date(month_start.year + 1, 1, 1)
+    else:
+        next_month = date(
+            month_start.year,
+            month_start.month + 1,
+            1
+        )
+
+    connection = get_db_connection()
+
+    try:
+        if request.method == "POST":
+            action = request.form.get("action", "")
+
+            # Встановлення загального бюджету
+            if action == "save_overall":
+                amount = parse_money_to_kopecks(
+                    request.form.get("amount", "")
+                )
+
+                if amount is None:
+                    flash("Введіть правильну суму бюджету.")
+                    return redirect(url_for(
+                        "manage_budgets",
+                        month=selected_month
+                    ))
+
+                connection.execute("""
+                    INSERT INTO budgets
+                    (user_id, year, month, limit_amount)
+                    VALUES (?, ?, ?, ?)
+
+                    ON CONFLICT(user_id, year, month)
+                    DO UPDATE SET limit_amount = excluded.limit_amount
+                """, (
+                    user_id,
+                    month_start.year,
+                    month_start.month,
+                    amount
+                ))
+
+                connection.commit()
+                flash("Місячний бюджет збережено!")
+
+            # Встановлення бюджету категорії
+            elif action == "save_category":
+                try:
+                    category_id = int(
+                        request.form.get("category_id", "")
+                    )
+                except (ValueError, TypeError):
+                    flash("Виберіть правильну категорію.")
+                    return redirect(url_for(
+                        "manage_budgets",
+                        month=selected_month
+                    ))
+
+                amount = parse_money_to_kopecks(
+                    request.form.get("amount", "")
+                )
+
+                if amount is None:
+                    flash("Введіть правильну суму ліміту.")
+                    return redirect(url_for(
+                        "manage_budgets",
+                        month=selected_month
+                    ))
+
+                category = connection.execute("""
+                    SELECT id
+                    FROM categories
+                    WHERE id = ?
+                      AND user_id = ?
+                      AND type = 'expense'
+                """, (category_id, user_id)).fetchone()
+
+                if category is None:
+                    flash("Категорію витрат не знайдено.")
+                    return redirect(url_for(
+                        "manage_budgets",
+                        month=selected_month
+                    ))
+
+                connection.execute("""
+                    INSERT INTO category_budgets
+                    (user_id, category_id, year, month, limit_amount)
+                    VALUES (?, ?, ?, ?, ?)
+
+                    ON CONFLICT(user_id, category_id, year, month)
+                    DO UPDATE SET limit_amount = excluded.limit_amount
+                """, (
+                    user_id,
+                    category_id,
+                    month_start.year,
+                    month_start.month,
+                    amount
+                ))
+
+                connection.commit()
+                flash("Ліміт категорії збережено!")
+
+            # Видалення бюджету категорії
+            elif action == "delete_category":
+                try:
+                    category_id = int(
+                        request.form.get("category_id", "")
+                    )
+                except (ValueError, TypeError):
+                    flash("Неправильна категорія.")
+                    return redirect(url_for(
+                        "manage_budgets",
+                        month=selected_month
+                    ))
+
+                connection.execute("""
+                    DELETE FROM category_budgets
+                    WHERE user_id = ?
+                      AND category_id = ?
+                      AND year = ?
+                      AND month = ?
+                """, (
+                    user_id,
+                    category_id,
+                    month_start.year,
+                    month_start.month
+                ))
+
+                connection.commit()
+                flash("Ліміт категорії видалено.")
+
+            else:
+                flash("Невідома операція.")
+
+            return redirect(url_for(
+                "manage_budgets",
+                month=selected_month
+            ))
+
+        # Загальний бюджет місяця
+        overall_budget = connection.execute("""
+            SELECT limit_amount
+            FROM budgets
+            WHERE user_id = ?
+              AND year = ?
+              AND month = ?
+        """, (
+            user_id,
+            month_start.year,
+            month_start.month
+        )).fetchone()
+
+        # Фактичні витрати за місяць
+        total_spent = connection.execute("""
+            SELECT COALESCE(SUM(amount), 0) AS total
+            FROM transactions
+            WHERE user_id = ?
+              AND type = 'expense'
+              AND date >= ?
+              AND date < ?
+        """, (
+            user_id,
+            month_start.isoformat(),
+            next_month.isoformat()
+        )).fetchone()["total"]
+
+        # Бюджети окремих категорій та фактичні витрати
+        category_budgets = connection.execute("""
+            SELECT
+                c.id AS category_id,
+                c.name AS category_name,
+                cb.limit_amount,
+                COALESCE(SUM(t.amount), 0) AS spent
+            FROM categories c
+
+            LEFT JOIN category_budgets cb
+                ON cb.category_id = c.id
+                AND cb.user_id = c.user_id
+                AND cb.year = ?
+                AND cb.month = ?
+
+            LEFT JOIN transactions t
+                ON t.category_id = c.id
+                AND t.user_id = c.user_id
+                AND t.type = 'expense'
+                AND t.date >= ?
+                AND t.date < ?
+
+            WHERE c.user_id = ?
+              AND c.type = 'expense'
+
+            GROUP BY c.id, c.name, cb.limit_amount
+            ORDER BY c.name
+        """, (
+            month_start.year,
+            month_start.month,
+            month_start.isoformat(),
+            next_month.isoformat(),
+            user_id
+        )).fetchall()
+
+        # Загальна інформація про бюджет
+        budget_limit = (
+            overall_budget["limit_amount"]
+            if overall_budget else 0
+        )
+
+        remaining = budget_limit - total_spent
+
+        percentage = (
+            round(total_spent / budget_limit * 100, 1)
+            if budget_limit > 0 else 0
+        )
+
+        return render_template(
+            "budgets.html",
+            month=selected_month,
+            budget_limit=budget_limit / 100,
+            total_spent=total_spent / 100,
+            remaining=remaining / 100,
+            percentage=percentage,
+            category_budgets=category_budgets
+        )
+
+    except sqlite3.Error:
+        connection.rollback()
+        app.logger.exception("Помилка під час роботи з бюджетами.")
+        flash("Не вдалося обробити бюджет. Спробуйте ще раз.")
+        return redirect(url_for("dashboard"))
+
+    finally:
+        connection.close()
+
+@app.route("/goals", methods=["GET", "POST"])
+@login_required
+def manage_goals():
+    user_id = session["user_id"]
+    conn = get_db_connection()
+
+    try:
+        if request.method == "POST":
+            action = request.form.get("action", "")
+
+            if action in ("add", "edit"):
+                name = request.form.get("name", "").strip()
+                target_text = request.form.get("target_amount", "").strip().replace(",", ".")
+                current_text = request.form.get("current_amount", "0").strip().replace(",", ".")
+                deadline = request.form.get("deadline", "").strip()
+                description = request.form.get("description", "").strip()
+
+                if not name or len(name) > 80:
+                    flash("Назва цілі має містити від 1 до 80 символів.")
+                    return redirect(url_for("manage_goals"))
+
+                if len(description) > 500:
+                    flash("Опис не повинен перевищувати 500 символів.")
+                    return redirect(url_for("manage_goals"))
+
+                try:
+                    target = Decimal(target_text)
+                    current = Decimal(current_text)
+
+                    if (
+                        not target.is_finite()
+                        or not current.is_finite()
+                        or target <= 0
+                        or current < 0
+                        or target > Decimal("9999999999.99")
+                        or current > Decimal("9999999999.99")
+                        or target != target.quantize(Decimal("0.01"))
+                        or current != current.quantize(Decimal("0.01"))
+                    ):
+                        raise InvalidOperation
+
+                    target_kopecks = int(target * 100)
+                    current_kopecks = int(current * 100)
+
+                except (InvalidOperation, ValueError):
+                    flash("Перевірте правильність введених сум.")
+                    return redirect(url_for("manage_goals"))
+
+                if deadline:
+                    try:
+                        date.fromisoformat(deadline)
+                    except ValueError:
+                        flash("Введіть правильну дату завершення.")
+                        return redirect(url_for("manage_goals"))
+
+                if action == "add":
+                    conn.execute("""
+                        INSERT INTO financial_goals
+                        (user_id, name, target_amount, current_amount,
+                         deadline, description)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                    """, (
+                        user_id, name, target_kopecks,
+                        current_kopecks, deadline or None, description
+                    ))
+
+                    flash("Фінансову ціль створено!")
+
+                else:
+                    try:
+                        goal_id = int(request.form.get("goal_id", ""))
+                    except (ValueError, TypeError):
+                        flash("Неправильний ідентифікатор цілі.")
+                        return redirect(url_for("manage_goals"))
+
+                    cursor = conn.execute("""
+                        UPDATE financial_goals
+                        SET name = ?, target_amount = ?,
+                            current_amount = ?, deadline = ?,
+                            description = ?
+                        WHERE id = ? AND user_id = ?
+                    """, (
+                        name, target_kopecks, current_kopecks,
+                        deadline or None, description, goal_id, user_id
+                    ))
+
+                    if cursor.rowcount:
+                        flash("Фінансову ціль оновлено!")
+                    else:
+                        flash("Ціль не знайдено.")
+
+            elif action == "delete":
+                try:
+                    goal_id = int(request.form.get("goal_id", ""))
+                except (ValueError, TypeError):
+                    flash("Неправильний ідентифікатор цілі.")
+                    return redirect(url_for("manage_goals"))
+
+                cursor = conn.execute("""
+                    DELETE FROM financial_goals
+                    WHERE id = ? AND user_id = ?
+                """, (goal_id, user_id))
+
+                flash("Ціль видалено." if cursor.rowcount else "Ціль не знайдено.")
+
+            else:
+                flash("Невідома операція.")
+
+            conn.commit()
+            return redirect(url_for("manage_goals"))
+
+        goals = conn.execute("""
+            SELECT *
+            FROM financial_goals
+            WHERE user_id = ?
+            ORDER BY created_at DESC, id DESC
+        """, (user_id,)).fetchall()
+
+        return render_template("goals.html", goals=goals)
+
+    except sqlite3.Error:
+        conn.rollback()
+        app.logger.exception("Помилка під час роботи з фінансовими цілями.")
+        flash("Не вдалося обробити фінансову ціль.")
         return redirect(url_for("dashboard"))
 
     finally:

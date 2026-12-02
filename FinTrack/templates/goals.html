@@ -1,0 +1,229 @@
+
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Фінансові цілі | FinTrack</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+
+<div class="container">
+
+    <header class="page-header">
+        <div>
+            <h1>Фінансові цілі</h1>
+            <p>Плануй накопичення та відстежуй свій прогрес</p>
+        </div>
+
+        <a href="{{ url_for('dashboard') }}" class="btn btn-secondary">
+            На головну
+        </a>
+    </header>
+
+    {% with messages = get_flashed_messages() %}
+        {% if messages %}
+            <div class="flash-messages">
+                {% for message in messages %}
+                    <div class="flash-message">{{ message }}</div>
+                {% endfor %}
+            </div>
+        {% endif %}
+    {% endwith %}
+
+    <section class="panel">
+        <h2>Створити фінансову ціль</h2>
+
+        <form method="POST" class="goal-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="add">
+
+            <label for="goal-name">Назва цілі</label>
+            <input
+                type="text"
+                id="goal-name"
+                name="name"
+                maxlength="80"
+                placeholder="Наприклад, новий ноутбук"
+                required
+            >
+
+            <label for="target-amount">Необхідна сума (₴)</label>
+            <input
+                type="number"
+                id="target-amount"
+                name="target_amount"
+                min="0.01"
+                max="9999999999.99"
+                step="0.01"
+                placeholder="50000"
+                required
+            >
+
+            <label for="current-amount">Вже накопичено (₴)</label>
+            <input
+                type="number"
+                id="current-amount"
+                name="current_amount"
+                min="0"
+                max="9999999999.99"
+                step="0.01"
+                value="0"
+                required
+            >
+
+            <label for="deadline">Кінцева дата (необов'язково)</label>
+            <input type="date" id="deadline" name="deadline">
+
+            <label for="description">Опис (необов'язково)</label>
+            <textarea
+                id="description"
+                name="description"
+                maxlength="500"
+                rows="3"
+                placeholder="Додаткова інформація про ціль..."
+            ></textarea>
+
+            <button type="submit" class="btn btn-primary">
+                Створити ціль
+            </button>
+        </form>
+    </section>
+
+    <section class="panel">
+        <h2>Мої цілі</h2>
+
+        <div class="goal-list">
+            {% for goal in goals %}
+                {% set target = goal.target_amount / 100 %}
+                {% set current = goal.current_amount / 100 %}
+                {% set percentage = (current / target * 100) if target > 0 else 0 %}
+                {% set progress = [percentage, 100]|min %}
+
+                <article class="goal-card">
+                    <div class="goal-heading">
+                        <div>
+                            <h3>{{ goal.name }}</h3>
+
+                            {% if goal.description %}
+                                <p>{{ goal.description }}</p>
+                            {% endif %}
+                        </div>
+
+                        <strong>{{ "%.1f"|format(percentage) }}%</strong>
+                    </div>
+
+                    <div class="goal-progress-track">
+                        <div
+                            class="goal-progress-fill"
+                            style="width: {{ progress }}%">
+                        </div>
+                    </div>
+
+                    <div class="goal-amounts">
+                        <span>
+                            {{ "%.2f"|format(current) }} ₴
+                        </span>
+
+                        <span>
+                            {{ "%.2f"|format(target) }} ₴
+                        </span>
+                    </div>
+
+                    <p class="goal-remaining">
+                        {% if current >= target %}
+                            Ціль досягнута!
+                        {% else %}
+                            Залишилося:
+                            {{ "%.2f"|format(target - current) }} ₴
+                        {% endif %}
+                    </p>
+
+                    {% if goal.deadline %}
+                        <p class="muted-text">
+                            Дедлайн: {{ goal.deadline }}
+                        </p>
+                    {% endif %}
+
+                    <details class="goal-edit">
+                        <summary>Редагувати ціль</summary>
+
+                        <form method="POST" class="goal-form">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="action" value="edit">
+                            <input type="hidden" name="goal_id" value="{{ goal.id }}">
+
+                            <label>Назва</label>
+                            <input
+                                type="text"
+                                name="name"
+                                maxlength="80"
+                                value="{{ goal.name }}"
+                                required
+                            >
+
+                            <label>Необхідна сума (₴)</label>
+                            <input
+                                type="number"
+                                name="target_amount"
+                                min="0.01"
+                                max="9999999999.99"
+                                step="0.01"
+                                value="{{ '%.2f'|format(target) }}"
+                                required
+                            >
+
+                            <label>Вже накопичено (₴)</label>
+                            <input
+                                type="number"
+                                name="current_amount"
+                                min="0"
+                                max="9999999999.99"
+                                step="0.01"
+                                value="{{ '%.2f'|format(current) }}"
+                                required
+                            >
+
+                            <label>Кінцева дата</label>
+                            <input
+                                type="date"
+                                name="deadline"
+                                value="{{ goal.deadline or '' }}"
+                            >
+
+                            <label>Опис</label>
+                            <textarea
+                                name="description"
+                                maxlength="500"
+                                rows="3"
+                            >{{ goal.description or '' }}</textarea>
+
+                            <button type="submit" class="btn btn-primary">
+                                Зберегти зміни
+                            </button>
+                        </form>
+                    </details>
+
+                    <form method="POST" class="goal-delete-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="action" value="delete">
+                        <input type="hidden" name="goal_id" value="{{ goal.id }}">
+
+                        <button type="submit" class="btn btn-danger">
+                            Видалити ціль
+                        </button>
+                    </form>
+                </article>
+            {% else %}
+                <p class="muted-text">
+                    Поки що фінансових цілей немає. Створи першу ціль вище!
+                </p>
+            {% endfor %}
+        </div>
+    </section>
+
+</div>
+
+</body>
+</html>
